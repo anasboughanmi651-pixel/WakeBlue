@@ -20,6 +20,32 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The project may be uploaded to the repository as a .zip file.
+      # If there is no gradlew at the repository root, find a .zip, unzip it
+      # and build from the folder that contains gradlew.
+      - name: Locate / extract project
+        run: |
+          if [ -f ./gradlew ]; then
+            PROJECT_DIR=.
+          else
+            ZIP=$(find . -maxdepth 3 -iname '*.zip' -not -path './.git/*' | head -n 1)
+            if [ -z "$ZIP" ]; then
+              echo "No gradlew and no .zip found in the repository." >&2
+              exit 1
+            fi
+            echo "Extracting $ZIP"
+            mkdir -p _src
+            unzip -q -o "$ZIP" -d _src
+            GRADLEW=$(find _src -name gradlew -not -path '*/.git/*' | head -n 1)
+            if [ -z "$GRADLEW" ]; then
+              echo "gradlew not found inside $ZIP" >&2
+              exit 1
+            fi
+            PROJECT_DIR=$(dirname "$GRADLEW")
+          fi
+          echo "Project directory: $PROJECT_DIR"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -35,6 +61,7 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
 
       - name: Make gradlew executable
+        working-directory: ${{ env.PROJECT_DIR }}
         run: chmod +x ./gradlew
 
       # Optional: if you add the secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD,
@@ -42,6 +69,7 @@ jobs:
       # your own key (so updates install over older versions).
       # Without them the build falls back to the debug key and still works.
       - name: Prepare release signing (optional)
+        working-directory: ${{ env.PROJECT_DIR }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -62,11 +90,13 @@ jobs:
           fi
 
       - name: Build release APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
 
       - name: Rename APK
+        working-directory: ${{ env.PROJECT_DIR }}
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/*.apk dist/WakeBlue.apk
@@ -76,14 +106,14 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: WakeBlue-apk
-          path: dist/WakeBlue.apk
+          path: ${{ env.PROJECT_DIR }}/dist/WakeBlue.apk
           if-no-files-found: error
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/WakeBlue.apk
+          files: ${{ env.PROJECT_DIR }}/dist/WakeBlue.apk
           name: WakeBlue ${{ github.ref_name }}
           body: |
             WakeBlue - alarm, world clock, timer and stopwatch app by Al Hadyaoui.
